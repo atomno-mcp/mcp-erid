@@ -16,6 +16,7 @@ import os
 from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import __version__
@@ -52,12 +53,20 @@ DISCLAIMER = (
 mcp: FastMCP = FastMCP(
     name="atomno-mcp-erid",
     instructions=(
-        "Russian ad-marking MCP. verify_erid checks token format only — it does "
-        "not query ERIR. lookup_erid uses the client's ORD cabinet key "
-        "(VK is implemented from the public ORD API spec). We have no ERIR "
-        "access of our own; live ORD keys have not been verified. Page audit "
-        "and batch audit are not connected. Advisory only."
+        "Для проверки написания известного erid используйте verify_erid. "
+        "Для поиска креатива по erid в кабинете клиента используйте lookup_erid "
+        "с настроенным токеном ОРД VK. Результат ограничен этим кабинетом, "
+        "общий ЕРИР недоступен. Для общей справки используйте "
+        "explain_marking_requirement. Аудит страницы, чек-лист 38-ФЗ и "
+        "пакетный аудит возвращают ready=false и error=not_implemented."
     ),
+)
+
+LOCAL_READ = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+CABINET_READ = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
 )
 
 _client: EridClient | None = None
@@ -174,25 +183,37 @@ async def _call(fn) -> dict[str, Any]:
     return await fn(client)
 
 
-@mcp.tool
+@mcp.tool(annotations=LOCAL_READ)
 async def verify_erid(
     erid: Annotated[
         str,
-        Field(min_length=1, description="Токен идентификатора рекламы для проверки формата (напр. «2Vfnxxxxxx»)."),
+        Field(min_length=1, description="Токен erid, например «2Vfnxxxxxx», без URL и префикса erid=."),
     ],
 ) -> dict[str, Any]:
-    """Проверка формата токена erid (длина и символы). В ЕРИР не ходит. Бесплатно, без ключа."""
+    """Проверить длину и допустимые символы известного erid без ключа.
+
+    Ответ содержит valid_format и format_hint_ru. Поле found остаётся unknown:
+    проверка формата не устанавливает регистрацию креатива. Для поиска по
+    erid в кабинете ОРД VK используйте lookup_erid.
+    """
     return _with_disclaimer(format_result(erid))
 
 
-@mcp.tool
+@mcp.tool(annotations=CABINET_READ)
 async def lookup_erid(
     erid: Annotated[
         str,
-        Field(min_length=1, description="Токен erid для поиска в кабинете вашего ОРД."),
+        Field(min_length=1, description="Точный токен erid для поиска в настроенном кабинете ОРД VK."),
     ],
 ) -> dict[str, Any]:
-    """Поиск креатива в кабинете ОРД клиента. Сейчас по открытому описанию — ОРД VK. Не общий ЕРИР."""
+    """Найти креатив по точному erid в кабинете ОРД VK клиента.
+
+    Требуется MCP_ERID_ORD_TOKEN. При совпадении creative содержит доступные
+    поля креатива. При ready=true и found=false совпадений в этом кабинете нет.
+    ready=false и found=null означают проблему доступа или источника, например
+    invalid_credentials, source_unavailable или spec_closed для ОРД Яндекса.
+    Для проверки написания erid без кабинета используйте verify_erid.
+    """
     if not _settings.has_ord:
         return _no_ord_hint()
     provider = _settings.ord_provider or "vk"
@@ -265,14 +286,19 @@ async def lookup_erid(
         await client.aclose()
 
 
-@mcp.tool
+@mcp.tool(annotations=LOCAL_READ)
 async def audit_ad_page(
     url: Annotated[
         str,
-        Field(min_length=1, description="URL рекламной страницы/поста для аудита маркировки."),
+        Field(min_length=1, description="URL одной страницы или рекламного поста для предполагаемого аудита."),
     ],
 ) -> dict[str, Any]:
-    """Разбор рекламной страницы ещё не подключён. Честный отказ, не «маркировки нет»."""
+    """Запросить аудит маркировки одной страницы или поста по URL.
+
+    Разбор страниц отключён. Инструмент не открывает URL и возвращает ready=false
+    с error=not_implemented. Если erid уже известен, отдельно проверьте его
+    формат через verify_erid или найдите креатив через lookup_erid.
+    """
     del url
     return _with_disclaimer(
         {
@@ -287,26 +313,32 @@ async def audit_ad_page(
     )
 
 
-@mcp.tool
+@mcp.tool(annotations=LOCAL_READ)
 async def check_compliance_38fz(
     has_ad_label: Annotated[
         bool | None,
-        Field(default=None, description="Есть ли на поверхности пометка «Реклама» (из audit_ad_page)."),
+        Field(default=None, description="Наблюдаемая пометка «Реклама»: true, false или null при неизвестном статусе."),
     ] = None,
     has_advertiser_info: Annotated[
         bool | None,
-        Field(default=None, description="Указаны ли данные рекламодателя (наименование/ИНН)."),
+        Field(default=None, description="Замечены ли наименование или ИНН рекламодателя; null, если неизвестно."),
     ] = None,
     erid: Annotated[
         str | None,
-        Field(default=None, description="Найденный на поверхности токен erid (если есть)."),
+        Field(default=None, description="Токен erid, замеченный на размещении, если известен."),
     ] = None,
     url: Annotated[
         str | None,
-        Field(default=None, description="URL размещения (контекст проверки)."),
+        Field(default=None, description="URL одного размещения как необязательный контекст."),
     ] = None,
 ) -> dict[str, Any]:
-    """Чек-лист 38-ФЗ по живой странице ещё не подключён. Честный отказ."""
+    """Запросить оценку признаков маркировки конкретного размещения по 38-ФЗ.
+
+    В этой версии чек-лист отключён: поля с пометкой, сведениями о рекламодателе,
+    erid и URL не оцениваются. Результат ready=false с error=not_implemented
+    не даёт вердикта о соблюдении требований. Для общей справки используйте
+    explain_marking_requirement, для формата известного токена — verify_erid.
+    """
     del has_ad_label, has_advertiser_info, erid, url
     return _with_disclaimer(
         {
@@ -321,25 +353,35 @@ async def check_compliance_38fz(
     )
 
 
-@mcp.tool
+@mcp.tool(annotations=LOCAL_READ)
 async def explain_marking_requirement(
     topic: Annotated[
         str,
-        Field(min_length=1, description="Тема справки: erid, ord, erir, responsibility, deadlines, fines и т.п."),
+        Field(min_length=1, description="Ключ темы: erid, ord, erir, responsibility, deadlines или fines."),
     ],
 ) -> dict[str, Any]:
-    """Краткая справка по маркировке. Не реестр. Без ключа."""
+    """Получить краткую русскоязычную справку о маркировке по одной теме.
+
+    Укажите ключ темы и прочитайте summary_ru. Для неизвестной темы это поле
+    перечисляет допустимые ключи. Для формата конкретного erid используйте
+    verify_erid, для поиска креатива в кабинете клиента — lookup_erid.
+    """
     return _with_disclaimer(explain_topic(topic))
 
 
-@mcp.tool
+@mcp.tool(annotations=LOCAL_READ)
 async def audit_batch(
     urls: Annotated[
         list[str],
-        Field(min_length=1, max_length=100, description="Список URL размещений для пакетной проверки маркировки."),
+        Field(min_length=1, max_length=100, description="Список от 1 до 100 URL страниц или рекламных постов."),
     ],
 ) -> dict[str, Any]:
-    """Пакетная проверка размещений ещё не подключена. Честный отказ."""
+    """Запросить аудит маркировки для списка до 100 URL размещений.
+
+    Пакетный аудит отключён. Инструмент не открывает страницы и возвращает один
+    статус ready=false с error=not_implemented. Для уже известных токенов erid
+    отдельная проверка формата доступна через verify_erid.
+    """
     del urls
     return _with_disclaimer(
         {
