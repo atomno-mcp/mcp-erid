@@ -24,6 +24,64 @@ async def test_verify_erid_format_invalid() -> None:
     assert out["ready"] is True
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.com/ad?campaign=private&erid=2Vfnxy7PQaZ#ignored",
+        "http://example.com/ad?%65rid=%32Vfnxy7PQaZ&erid=2Vfnxy7PQaZ",
+        "ERID: 2Vfnxy7PQaZ",
+        "2Vfnxy7PQaZ",
+    ],
+)
+async def test_verify_erid_extracts_token_without_network(value, monkeypatch) -> None:
+    def unexpected_network(*args, **kwargs):
+        pytest.fail("format validation attempted a network request")
+
+    monkeypatch.setattr("httpx.AsyncClient.send", unexpected_network)
+    monkeypatch.setattr(srv, "_get_client", unexpected_network)
+    monkeypatch.setattr(srv, "OrdVkClient", unexpected_network)
+    out = await srv.verify_erid(value)
+    assert out["valid_format"] is True
+    assert out["found"] == "unknown"
+    assert out["erid"] == "2Vfnxy7PQaZ"
+    assert out["format_hint_ru"] is None
+    assert "private" not in repr(out)
+
+
+@pytest.mark.parametrize(
+    ("query", "reason"),
+    [
+        ("?utm_source=private", "нет erid"),
+        ("?utm_source=private#erid=2Vfnxy7PQaZ", "нет erid"),
+        ("?utm_source=private&erid=2Vfnxy7PQaZ&erid=another123", "разных значений"),
+        ("?utm_source=private&erid=", "пустой параметр"),
+        ("?utm_source=private&erid=2Vfnxy7PQaZ&erid=&erid=2Vfnxy7PQaZ", "пустой параметр"),
+        ("?utm_source=private&erid=2Vfnxy7PQaZ&erid", "пустой параметр"),
+        ("?utm_source=private&erid=2Vfnxy7PQaZ&erid=%20", "пустой параметр"),
+        ("?utm_source=private&erid=%202Vfnxy7PQaZ", "содержит пробелы"),
+        ("?utm_source=private&erid=2Vfn%2Fxy7PQaZ", "Допустимы латиница"),
+    ],
+)
+async def test_verify_erid_explains_ambiguous_or_invalid_link(query, reason) -> None:
+    out = await srv.verify_erid("https://example.com/ad" + query)
+    assert out["ready"] is True
+    assert out["valid_format"] is False
+    assert out["found"] == "unknown"
+    assert out["erid"] == ""
+    assert reason in out["format_hint_ru"]
+    assert "example.com" not in repr(out)
+    assert "private" not in repr(out)
+
+
+@pytest.mark.parametrize("address", ["https://[broken", "ftp://example.com/ad?erid=2Vfnxy7PQaZ"])
+async def test_verify_erid_rejects_malformed_or_unsupported_link(address) -> None:
+    out = await srv.verify_erid(address)
+    assert out["valid_format"] is False
+    assert out["found"] == "unknown"
+    assert out["erid"] == ""
+    assert "HTTP или HTTPS" in out["format_hint_ru"]
+
+
 async def test_explain_local() -> None:
     out = await srv.explain_marking_requirement("erid")
     assert out["ready"] is True

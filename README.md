@@ -14,7 +14,7 @@ Ad-marking MCP: erid format check; ORD cabinet lookup on the client key.
 
 ## Что умеет сейчас
 
-- `verify_erid` — длина и допустимые символы токена. Не ищет в ЕРИР.
+- `verify_erid` — проверка формата токена. Принимает сам токен, строку `erid: …` или ссылку HTTP(S) с однозначным `erid` в параметрах запроса. Проверка выполняется локально.
 - `lookup_erid` — если задан ключ ОРД VK, идёт в кабинет оператора по официальному методу `GET /v2/creative/by_erid/{erid}`. Не найден в кабинете — `found: false` с оговоркой, что это не вся база ЕРИР. Неверный ключ — отказ, не «не найдено».
 - `explain_marking_requirement` — краткая справка по темам.
 
@@ -79,7 +79,7 @@ pipx install atomno-mcp-erid
 
 | Тул | Вход | Что отвечает сейчас |
 |---|---|---|
-| `verify_erid` | erid | проверка формата, не реестр |
+| `verify_erid` | токен или рекламная ссылка с `erid` | локальная проверка формата |
 | `lookup_erid` | erid | кабинет ОРД VK по ключу клиента |
 | `explain_marking_requirement` | topic | краткая справка |
 | `audit_ad_page` | url | отказ: разбор не подключён |

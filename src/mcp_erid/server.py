@@ -53,7 +53,7 @@ DISCLAIMER = (
 mcp: FastMCP = FastMCP(
     name="atomno-mcp-erid",
     instructions=(
-        "Для проверки написания известного erid используйте verify_erid. "
+        "Для проверки формата токена erid или erid из рекламной ссылки используйте verify_erid. "
         "Для поиска креатива по erid в кабинете клиента используйте lookup_erid "
         "с настроенным токеном ОРД VK. Результат ограничен этим кабинетом, "
         "общий ЕРИР недоступен. Для общей справки используйте "
@@ -187,14 +187,22 @@ async def _call(fn) -> dict[str, Any]:
 async def verify_erid(
     erid: Annotated[
         str,
-        Field(min_length=1, description="Токен erid, например «2Vfnxxxxxx», без URL и префикса erid=."),
+        Field(
+            min_length=1,
+            description=(
+                "Токен erid, строка «erid: 2Vfnxxxxxx» или ссылка HTTP(S) "
+                "с однозначным непустым параметром erid."
+            ),
+        ),
     ],
 ) -> dict[str, Any]:
-    """Проверить длину и допустимые символы известного erid без ключа.
+    """Проверить формат erid без ключа, в том числе из рекламной ссылки.
 
-    Ответ содержит valid_format и format_hint_ru. Поле found остаётся unknown:
-    проверка формата не устанавливает регистрацию креатива. Для поиска по
-    erid в кабинете ОРД VK используйте lookup_erid.
+    Возвращает извлечённый токен erid, valid_format и format_hint_ru. Из ссылки
+    берёт только параметр erid до знака # и не открывает саму ссылку. Если
+    параметр отсутствует, пуст или указан с разными значениями, попросит
+    уточнить токен. Поле found остаётся unknown. Для поиска креатива по токену
+    в кабинете ОРД VK используйте lookup_erid.
     """
     return _with_disclaimer(format_result(erid))
 
