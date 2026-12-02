@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atomno-mcp-erid"
-version = "0.1.6"
+version = "0.1.7"
 description = "MCP for Russian ad marking: erid format check; ORD cabinet lookup on the client key. Advisory only."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -62,6 +62,9 @@ Documentation = "https://atomno-mcp.ru/mcp/erid"
 
 [project.scripts]
 atomno-mcp-erid = "mcp_erid.server:main"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/.coverage"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcp_erid"]
